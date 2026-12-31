@@ -4,20 +4,21 @@ This offline app boots Blender 5.3 Alpha directly into the standard Layout works
 
 ## One-file distribution without a server
 
-Open **[Blender.html](portable/Blender.html)** on GitHub and choose **Download raw file**. This is the only file you need to distribute. The file contains the optimized browser shell and verifies the engine and assets from [HeyPuter’s GitHub release](https://github.com/HeyPuter/blender-wasm/releases/tag/1.0.0) against pinned SHA-256 hashes. Setup downloads about 60 MB once. The installed runtime runs locally without a network connection or a listening port. It uses the original Python sources without the optional precompiled Python archive.
+Open **[Blender.html](portable/Blender.html)** on GitHub and choose **Download raw file**. This is the only file you need to distribute. During setup, the launcher fetches about 62 MB directly from [this repository’s pinned runtime](https://github.com/TheFlyingGoat/blender-web/tree/c4fe662bb8a8d110dfe293dc2c0ed8ea949bef2e/dist). It verifies each file’s size and SHA-256 hash. You can run Blender offline afterward. No local server, GitHub account or desktop Blender installation is required.
 
 Blender needs WebGPU and shared memory for its rendering workers. A plain file URL cannot supply the required isolation headers. The launcher uses an unpacked Chromium extension with [cross-origin isolation](https://developer.chrome.com/docs/extensions/reference/manifest/cross-origin-opener-policy). The extension requests no browser or host permissions. Its entry page is accessible from local files so the HTML can reopen it.
 
 **Browser setup** requires a recent desktop Chrome or Chromium with WebGPU, folder selection and unpacked extensions enabled.
 
-1. Open Blender.html. Click **Download from GitHub** and keep the downloaded blender6.tar.gz compressed.
-2. Click **Select archive**, select the download, then **Create folder**. Pick a parent directory where the new Blender Web folder can remain. The launcher refuses to overwrite a nonempty folder.
-3. In `chrome://extensions`, enable Developer mode and use **Load unpacked** to select Blender Web. Return to the HTML and click **Open Blender**.
-4. Open the same HTML in that browser profile to launch offline. The extensions menu also has **Blender Web (Offline)**. Append `#setup` to the HTML file URL to see the instructions again.
+1. Open Blender.html. Click **Choose folder and download** and select a parent directory. Leave the new **Blender Web** folder in place after setup. The installer will not overwrite a nonempty folder.
+2. In `chrome://extensions`, enable Developer mode and use **Load unpacked** to select Blender Web. Return to the HTML and click **Open Blender**.
+3. Open the same HTML in that profile to launch offline. The extensions menu also has **Blender Web (Offline)**. Append `#setup` to the HTML file URL to see the instructions again.
 
 **Automatic setup** uses Node.js 22+ and Chromium with unpacked extension support. Run `node Blender.html` in the download directory. The same HTML file works as a Node script. Node verifies the cache, downloads missing resources and opens a separate Chromium profile. No npm install or server is needed. Use `node Blender.html --offline` to forbid downloads or `node Blender.html --prepare-only` to prepare the folder for manual installation. If Chromium is not detected, set `BLENDER_CHROMIUM` to its executable or load the printed folder manually. On Linux the default cache is `~/.local/share/blender-web-portable`. The two launch methods use separate profiles. Save work as .blend files before switching.
 
 To build from source, run `npm ci` and then `npm run build` to regenerate the single HTML from portable/ and the browser build. Run `node --test scripts/*.test.mjs` to check the package and renderer.
+
+**Updating the runtime** — Each HTML launcher uses a fixed GitHub commit, so a change to main cannot silently change its downloads. When changing the engine, assets, shader cache or dist/blender.js, publish those files first. Set `runtimeURL` in scripts/build-portable.mjs to that commit’s dist directory, rebuild the matching checkout, and distribute the new HTML. Existing installations can keep using the cached version.
 
 ## Optional localhost mode
 

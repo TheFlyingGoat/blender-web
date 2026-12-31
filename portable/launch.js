@@ -1,40 +1,50 @@
 // This script runs in a browser or as the entry point of a Node.js HTML polyglot.
-const release = 'https://github.com/HeyPuter/blender-wasm/releases/download/1.0.0/blender6.tar.gz'
-const archiveHash = '4e26d44734d7838300c9849c0f1d673d6fd0460e826af04e72879afac0cbf0f1'
+// Fetch the exact runtime this launcher was built for, without credentials.
+const runtimeURL = '@@RUNTIME@@'
 const checks = @@HASHES@@
 const shell = '@@SHELL@@'
-const decode = data => new TextDecoder().decode(data)
-const inflate = async data => new Uint8Array(await new Response(
-  new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))
-).arrayBuffer())
+const progressTotal = Object.values(checks).reduce((total,file)=>total+file.size,0)
 async function digest(bytes) {
   const hash = await crypto.subtle.digest('SHA-256',bytes)
   return [...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,'0')).join('')
 }
 async function localFiles() {
   const payload = Uint8Array.from(atob(shell),c=>c.charCodeAt(0))
-  return JSON.parse(decode(await inflate(payload)))
+  const data = new Blob([payload]).stream().pipeThrough(new DecompressionStream('gzip'))
+  return new Response(data).json()
 }
-async function unpack(archive) {
-  if (await digest(archive) !== archiveHash) throw Error('File verification failed. Use the original blender6.tar.gz from the download link.')
-  const tar = await inflate(archive)
-  const files = {}
-  // Never use a tar path as a filesystem path. Only read the three pinned resources.
-  for (let offset=0; offset+512<=tar.length && tar[offset];) {
-    const name = decode(tar.subarray(offset,offset+100)).split('\0')[0]
-    const size = parseInt(decode(tar.subarray(offset+124,offset+136)),8)
-    offset+=512
-    if (name==='dist/wgsl-cache.json') files['wgsl-cache.json']=tar.subarray(offset,offset+size)
-    if (name==='dist/assets.tar.zst' || name==='dist/blender.wasm.zst') {
-      const step=8*1024*1024
-      for (let i=0;i*step<size;i++) files[name.slice(5)+'.0'+i]=tar.subarray(offset+i*step,offset+Math.min(size,(i+1)*step))
+
+async function downloadFile(name,signal) {
+  const file = checks[name]
+  const response = await fetch(runtimeURL+name,{
+    credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
+    signal:AbortSignal.any([signal,AbortSignal.timeout(120000)])
+  })
+  if (!response.ok) throw Error('GitHub returned HTTP '+response.status+' for '+name)
+  const data = new Uint8Array(await response.arrayBuffer())
+  if (data.length!==file.size || await digest(data)!==file.sha256)
+    throw Error('Verification failed for '+name+'. No unverified data was installed.')
+  return data
+}
+
+// Bound parallel transfers and stop the rest if any one fails. The caller can
+// reuse verified parts on retry without trusting anything from the network.
+async function downloadFiles(names,save) {
+  const pending = names.values()
+  const controller = new AbortController()
+  async function worker() {
+    for (const name of pending) {
+      if (controller.signal.aborted) return
+      const data = await downloadFile(name,controller.signal)
+      if (controller.signal.aborted) return
+      await save(name,data)
     }
-    offset+=Math.ceil(size/512)*512
   }
-  for(const [name,hash] of Object.entries(checks)) {
-    if (!files[name] || await digest(files[name])!==hash) throw Error('Invalid release component '+name)
+  try {
+    await Promise.all(Array.from({length:Math.min(3,names.length)},worker))
+  } finally {
+    controller.abort()
   }
-  return {...files, ...await localFiles()}
 }
 
 // Only the local extension entry page is visible to file URLs. It has no
@@ -63,46 +73,56 @@ async function setup() {
     if(!await openInstalled()) document.querySelector('#missing').textContent='Load the folder in this browser profile first, or choose Blender Web (Offline) in the extensions menu.'
   }
   if(auto) status.textContent='This browser did not load the local extension. Use Load unpacked with the app folder printed in the terminal.'
-  const input = document.querySelector('#archive')
-  const choose = document.querySelector('#choose')
-  const save = document.querySelector('#save')
-  let files
-  if (!window.showDirectoryPicker || !window.DecompressionStream) {
+  const install = document.querySelector('#install')
+  const progress = document.querySelector('progress')
+  const verified = new Map()
+  if (!window.showDirectoryPicker || !window.DecompressionStream || !window.AbortSignal?.any) {
     status.textContent='Open this file in a recent desktop Chrome or Chromium browser, or use the Node.js option below.'
-    choose.disabled=true
+    install.disabled=true
     return
   }
-  choose.onclick=()=>input.click()
-  input.onchange=async()=>{
-    const file=input.files[0]
-    if (!file) return
-    input.value=''
-    save.disabled=choose.disabled=true
-    status.textContent='Verifying the GitHub release…'
-    try {
-      if (file.size!==60396850) throw Error('Expected the original 60 MB blender6.tar.gz archive.')
-      files=await unpack(await file.arrayBuffer())
-      save.disabled=false
-      status.textContent='Verified. Choose a location for the new folder.'
-    } catch(e) { status.textContent=e.message }
-    finally { choose.disabled=false }
+  function report() {
+    progress.max=progressTotal
+    progress.value=[...verified.values()].reduce((sum,part)=>sum+part.length,0)
+    status.textContent='Verified '+(progress.value/1e6).toFixed(1)+' of '+(progressTotal/1e6).toFixed(1)+' MB from GitHub'
   }
-  save.onclick=async()=>{
-    choose.disabled=save.disabled=true
+  async function ensureEmpty(folder) {
+    for await (const entry of folder.keys())
+      throw Error('Blender Web already contains files. Choose a different location to avoid overwriting them.')
+  }
+  install.onclick=async()=>{
+    install.disabled=true
     try {
       const parent=await showDirectoryPicker({mode:'readwrite'})
       const folder=await parent.getDirectoryHandle('Blender Web',{create:true})
-      for await (const entry of folder.keys()) throw Error('Blender Web already contains files. Pick a different location to avoid overwriting them.')
+      await ensureEmpty(folder)
+      progress.hidden=false
+      report()
+      await downloadFiles(Object.keys(checks).filter(name=>!verified.has(name)),(name,data)=>{
+        verified.set(name,data)
+        report()
+      })
       status.textContent='Writing the verified files…'
-      for(const [name,data] of Object.entries(files)) {
+      const files=await localFiles()
+      await ensureEmpty(folder)
+      // Write the extension manifest last so an incomplete install cannot load.
+      const manifest=files['manifest.json']
+      delete files['manifest.json']
+      for(const [name,data] of [...verified,...Object.entries(files),['manifest.json',manifest]]) {
         const target=await folder.getFileHandle(name,{create:true})
         const stream=await target.createWritable()
         await stream.write(data)
         await stream.close()
       }
+      verified.clear()
       status.textContent='Ready. Select “'+parent.name+' / Blender Web” in Load unpacked below.'
-    } catch(e) { status.textContent=e.name==='AbortError'?'Folder selection cancelled.':e.message }
-    finally { choose.disabled=save.disabled=false }
+      install.textContent='Installed'
+      return
+    } catch(e) {
+      status.textContent=e.name==='AbortError'?'Folder selection cancelled.':e.message
+      install.textContent='Try again'
+    } finally { progress.hidden=true }
+    install.disabled=false
   }
 }
 
@@ -122,23 +142,22 @@ async function launch() {
     try {return createHash('sha256').update(fs.readFileSync(path.join(folder,name))).digest('hex')===hash}
     catch {return false}
   }
-  const intact=Object.entries(checks).every(([name,hash])=>valid(name,hash))
-  let files=source
-  if(!intact) {
-    if(process.argv.includes('--offline')) throw Error('The cached engine is missing or damaged. Run again without --offline to download it.')
-    console.log('Downloading Blender from GitHub (60 MB)…')
-    const response=await fetch(release,{credentials:'omit',signal:AbortSignal.timeout(300000)})
-    if(!response.ok) throw Error('GitHub download failed (HTTP '+response.status+')')
-    console.log('Checking the release…')
-    files=await unpack(await response.arrayBuffer())
-  }
+  const missing=Object.keys(checks).filter(name=>!valid(name,checks[name].sha256))
+  if(missing.length && process.argv.includes('--offline'))
+    throw Error('The cached engine is missing or damaged. Run again without --offline to download it.')
   fs.mkdirSync(folder,{recursive:true,mode:0o700})
-  for(const [name,data] of Object.entries(files)) {
-    if(intact && valid(name,createHash('sha256').update(data).digest('hex'))) continue
+  function write(name,data) {
     const target=path.join(folder,name)
     const tmp=target+'.'+process.pid+'.tmp'
     fs.writeFileSync(tmp,data,{flag:'wx'})
     fs.renameSync(tmp,target)
+  }
+  if(missing.length) {
+    console.log('Downloading '+missing.length+' verified files from TheFlyingGoat/blender-web…')
+    await downloadFiles(missing,write)
+  }
+  for(const [name,data] of Object.entries(source)) {
+    if(!valid(name,createHash('sha256').update(data).digest('hex'))) write(name,data)
   }
   const dir=fs.realpathSync(folder)
   console.log('Offline app ready at '+dir)
