@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Blender Web (Offline)",
+  "version": "1.0",
+  "description": "Open Blender in a local tab. The engine, graphics and files stay on this computer.",
+  "action": {
+    "default_title": "Open Blender"
+  },
+  "background": {
+    "service_worker": "open.js"
+  },
+  "cross_origin_opener_policy": {
+    "value": "same-origin"
+  },
+  "cross_origin_embedder_policy": {
+    "value": "require-corp"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqPgohpxWzL1W+BrcCF1jLiYaLEjag9k1U9dEApDnwB2P9MAgnBsY3/o98zZdOkstSbnQLy+p743l7HaZeHrLAoiOEkBZ9Mgcr8FTcNHJVXDFVY7Rp/baFIOegZTcfhliwfJjPVegXHQnjtYyzrlolO9BS5pVE6zaDUCXb/vLi3N0JivAy4/pJOSrYxyEx+fsd5D8WDbPReNXciGb2fzEuKrHwhl9qdUAIbDNv/UE+/AZT3Z3SWhGe7dByKOz7ptswufNZct5OfmjTkThDJOUCU9v+MWieCDjZrzZFcJdcQu4zXuxU+NZNLNjbqMB4Ph5WqVqiguOYAdxs95NXAkOxwIDAQAB",
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "index.html"
+      ],
+      "matches": [
+        "file:///*"
+      ]
+    }
+  ]
+}

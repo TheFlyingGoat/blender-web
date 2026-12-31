@@ -1,0 +1,42 @@
+<!--
+/* -->
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src chrome-extension://@@ID@@; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Blender · Offline setup</title>
+<style>
+*{box-sizing:border-box}body{background:#242424;color:#eee;font:16px/1.55 system-ui;margin:0}
+main{width:min(640px,92vw);margin:6vh auto;padding:16px}header{display:flex;align-items:center;gap:12px}
+svg{width:58px;height:58px}h1,h2,p{margin:0}h1{font-size:27px;letter-spacing:-.65px}
+h2{font-size:16px;font-weight:600}p{color:#c6c6c6;margin:6px 0 14px}small{color:#bababa}
+section{display:grid;grid-template-columns:28px 1fr;gap:14px;padding:20px 0;border-top:1px solid #494949}
+b{display:grid;place-items:center;font-weight:600;background:#434343;border-radius:50%;height:28px;font-size:14px}
+a,button{display:inline-block;color:white;background:#366994;text-decoration:none;border:0;border-radius:5px;padding:8px 15px;font:inherit;font-weight:550;cursor:pointer}
+a:hover,button:hover{background:#427ead}button:disabled{opacity:.5;cursor:default}code{background:#181818;padding:3px 6px;border-radius:4px;user-select:all}
+summary{cursor:pointer;color:#8cbbe4}footer{font-size:14px}#status{color:#ffc08c;margin:10px 0 0;overflow-wrap:anywhere}#status:empty{display:none}
+</style>
+<div id="waiting" style="padding:40px;text-align:center">Opening Blender…</div>
+<main hidden>
+<header>@@ICON@@<div><h1>Blender Web</h1><small>5.3 Alpha &nbsp; / &nbsp; Offline setup</small></div></header>
+<p>Set up Blender once in desktop Chrome or Chromium. Your projects and rendering stay on this computer. No server or account is required.</p>
+<section><b>1</b><div><h2>Download the engine</h2>
+<p>Get the original 60 MB release from HeyPuter on GitHub. Keep the archive compressed.</p>
+<a href="https://github.com/HeyPuter/blender-wasm/releases/download/1.0.0/blender6.tar.gz" download="blender6.tar.gz" rel="noreferrer">Download from GitHub</a></div></section>
+<section><b>2</b><div><h2>Prepare the local folder</h2>
+<p>Select <strong>blender6.tar.gz</strong> for verification, then choose where to create the Blender Web folder. Keep that folder after setup.</p>
+<input id="archive" type="file" hidden><button id="choose">Select archive</button> <button id="save" disabled>Create folder</button>
+<p id="status" role="status"></p></div></section>
+<section><b>3</b><div><h2>Open Blender</h2>
+<p>Go to <code>chrome://extensions</code> and turn on <strong>Developer mode</strong>. Click <strong>Load unpacked</strong> and select the new folder. Then return here.</p>
+<button id="open">Open Blender</button>
+<p role="status" id="missing"></p>
+<p>Next time, open this HTML file in the same browser profile. Use Ctrl S to download your project before closing the tab.</p></div></section>
+<footer><details><summary>Automatic setup with Node.js and Chromium</summary><p>Run <code>node Blender.html</code> from the download folder using Node.js 22 or newer. It downloads and verifies the release, then opens Chromium with a separate profile. Repeat the command to reopen offline.</p></details>
+<p>Independent build · WebGPU required · GPL-2.0-or-later</p></footer>
+</main>
+<script>
+// */
+@@LAUNCHER@@
+// </script></html>

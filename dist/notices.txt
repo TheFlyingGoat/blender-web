@@ -1,0 +1,98 @@
+Blender in the browser
+======================
+
+An independent web port using Blender 5.3 Alpha. Blender is free software by
+the Blender authors. The Blender name and logo belong to the Blender Foundation.
+This build is unofficial.
+
+Runtime and original browser integration
+https://github.com/HeyPuter/blender-wasm/releases/tag/1.0.0
+https://github.com/HeyPuter/blender-wasm/releases/download/1.0.0/blender6.tar.gz
+SHA256 4e26d44734d7838300c9849c0f1d673d6fd0460e826af04e72879afac0cbf0f1
+
+Upstream build scripts and port sources
+https://github.com/HeyPuter/blender-wasm/tree/60315a3001911bb947014e5e510d6bfcd0143bdb
+https://github.com/HeyPuter/blender/tree/6b031d3d41c392883e3c495aa72343e10d15b43d
+https://projects.blender.org/blender/blender
+
+The runtime is a precompiled third-party binary, not independently rebuilt.
+The source revisions above are from the release date and its Makefile.
+The original WebAssembly engine and resource archive are stored unchanged
+in numbered chunks. The local server can decompress them while streaming.
+The modified web shell handles parallel loading, browser files, isolation,
+errors and progress. The Emscripten glue requests a low-power adapter,
+reports device errors, limits worker creation, shares the shader cache with
+the render worker and reuses mesh buffers. A separate WebAssembly SIMD
+module compares mesh data. Its source is src/mesh-compare.wat and the
+build script is scripts/mesh-kernel.mjs. The optional python-startup.tar
+contains CPython 3.13 bytecode compiled from the bundled resource archive.
+Its source modules retain their original licenses. The project includes
+scripts/python-cache.py and scripts/startup-modules.txt to regenerate it.
+These changes were made in December 2026. The editable shell source is
+available alongside this file in boot-source.txt, index.html and blender.js.
+
+Blender is distributed under the GNU General Public License v2 or later.
+See LICENSE.txt. The Puter build project includes GPL version 2. The web
+shell modifications are also available under the GPL. No warranty is provided.
+
+This build includes CPython and Blender's third-party dependencies.
+https://docs.python.org/3.13/license.html
+https://www.blender.org/about/license/
+https://github.com/HeyPuter/blender-wasm/tree/60315a3001911bb947014e5e510d6bfcd0143bdb/scripts
+
+zstddec 0.1.0
+https://github.com/donmccurdy/zstddec
+The MIT License (MIT)
+
+Copyright (c) 2020 Don McCurdy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+***
+
+BSD License
+
+For Zstandard software
+
+Copyright (c) 2016-present, Yann Collet, Facebook, Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+ list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+ this list of conditions and the following disclaimer in the documentation
+ and/or other materials provided with the distribution.
+
+ * Neither the name Facebook nor the names of its contributors may be used to
+ endorse or promote products derived from this software without specific
+ prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#242424">
+<title>Blender</title>
+<link rel="icon" href="favicon.svg">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#303030;color:#ececec;font:15px system-ui;overflow:hidden}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none;outline:none}
+#splash{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#272727;padding:24px}
+#splash.done,[hidden]{display:none!important}
+img{width:76px;margin:auto}
+h1{font-size:26px;font-weight:550;margin:5px 0}
+p{color:#ccc;max-width:490px;line-height:1.6;margin:10px auto}
+progress{margin:14px auto 24px;accent-color:#e88426;width:min(300px,80vw);height:7px}
+a{color:#99c3ee;text-decoration:none}a:hover{text-decoration:underline}
+small{font-size:13px;color:#aaa;position:absolute;bottom:18px;left:0;right:0}
+#notice{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#1f1f1f;color:#eee;padding:7px 12px;border-radius:5px;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Blender"></canvas>
+<div id="splash">
+<img src="favicon.svg" alt="">
+<h1>Blender</h1>
+<p id="status" role="status">Starting Blender…</p>
+<progress max="100" aria-label="Startup progress"></progress>
+<div id="retry" hidden><a href="./" onclick="location.reload();return false">Try again</a></div>
+<small>5.3 Alpha · WebAssembly · <a href="notices.txt" target="_blank" rel="noopener">Source and licenses</a></small>
+</div>
+<div id="notice" role="status" hidden></div>
+<script type="module">
+const status=document.querySelector('#status')
+window.fail=e=>{
+ document.querySelector('progress').hidden=true
+ status.textContent=e.message||String(e)
+ document.querySelector('#retry').hidden=false
+ document.querySelector('#splash').classList.remove('done')
+}
+try {
+ if(!crossOriginIsolated){
+  throw Error('Start the included local server with npm start and open http://127.0.0.1:8175 in this browser.')
+ }else{
+  const adapter=await navigator.gpu?.requestAdapter({powerPreference:'low-power'})
+  if(!adapter) throw Error('No WebGPU adapter was found. Open this page in a desktop browser with WebGPU and graphics acceleration enabled.')
+  await import('./boot.js')
+ }
+}catch(e){fail(e)}
+</script>
+</body></html>

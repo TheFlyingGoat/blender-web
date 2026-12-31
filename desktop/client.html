@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Blender</title>
+<style>
+body{margin:0;display:grid;place-items:center;overflow:hidden;min-height:100dvh;background:#202020;color:#ddd;font:16px system-ui}
+canvas{display:block;max-width:100vw;max-height:100dvh;touch-action:none;outline:none}
+#status{position:absolute;top:50%;padding:10px;background:#242424;border-radius:4px}
+</style>
+<canvas tabindex="0" aria-label="Blender"></canvas>
+<div id="status">Starting Blender…</div>
+<script>
+const canvas=document.querySelector('canvas'),statusEl=document.querySelector('#status'),ctx=canvas.getContext('2d')
+const socket=new WebSocket('ws://'+location.host+'/view')
+const token=location.hash.slice(1)||sessionStorage.getItem('key')
+if(token){sessionStorage.setItem('key',token);history.replaceState(null,'','/')}
+socket.onopen=()=>socket.send(token)
+socket.onclose=()=>{statusEl.hidden=false;statusEl.textContent='Disconnected. Check the terminal and reload to reconnect.'}
+let pending,painting=false
+socket.onmessage=async e=>{
+ pending=e.data
+ if(painting)return
+ painting=true
+ while(pending){
+  const data=pending; pending=null
+  const image=await createImageBitmap(data)
+  if(image.width!==canvas.width||image.height!==canvas.height){canvas.width=image.width;canvas.height=image.height}
+  ctx.drawImage(image,0,0);image.close();statusEl.hidden=true
+ }
+ painting=false
+}
+function send(...args){if(socket.readyState===1)socket.send(JSON.stringify(args))}
+function move(e){
+ const r=canvas.getBoundingClientRect()
+ send('move',Math.round((e.clientX-r.x)*canvas.width/r.width),Math.round((e.clientY-r.y)*canvas.height/r.height))
+}
+canvas.onpointermove=move
+canvas.onpointerdown=e=>{e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId);move(e);send('button',e.button+1,true)}
+canvas.onpointerup=e=>{move(e);send('button',e.button+1,false)}
+canvas.oncontextmenu=e=>e.preventDefault()
+canvas.onwheel=e=>{e.preventDefault();move(e);const n=e.deltaY<0?4:5;send('button',n,true);send('button',n,false)}
+const map={ShiftLeft:'Shift_L',ShiftRight:'Shift_R',ControlLeft:'Control_L',ControlRight:'Control_R',AltLeft:'Alt_L',AltRight:'Alt_R',MetaLeft:'Super_L',MetaRight:'Super_R',ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',Space:'space',Backspace:'BackSpace',Enter:'Return',Tab:'Tab',Comma:'comma',Period:'period',Slash:'slash',Backquote:'grave',Quote:'apostrophe',Semicolon:'semicolon',Backslash:'backslash',BracketLeft:'bracketleft',BracketRight:'bracketright',Minus:'minus',Equal:'equal',PageDown:'Next',PageUp:'Prior',CapsLock:'Caps_Lock',NumLock:'Num_Lock'}
+window.onkeydown=window.onkeyup=e=>{
+ if(e.code==='F11')return
+ e.preventDefault()
+ const s=map[e.code]||e.code.replace(/^Digit/,'').replace(/^Key([A-Z])$/,(_,c)=>c.toLowerCase()).replace(/^Numpad/,'KP_')
+ send('key',s,e.type==='keydown')
+}
+window.onblur=()=>send('reset')
+</script></html>
