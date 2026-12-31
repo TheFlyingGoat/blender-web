@@ -7,8 +7,8 @@ const runtimeURL='https://raw.githubusercontent.com/TheFlyingGoat/blender-web/c4
 const read = path => readFileSync(path,'utf8')
 const shell = {}
 for (const name of ['boot.js','boot-source.txt','LICENSE.txt','notices.txt','favicon.svg']) shell[name]=read('dist/'+name)
-for (const name of ['open.js','manifest.json','start.js']) shell[name]=read('portable/'+name)
-shell['sizes.json']=read('dist/manifest.json')
+shell['start.js']=read('portable/start.js')
+shell['manifest.json']=read('dist/manifest.json')
 shell['mesh-compare.wat']=read('src/mesh-compare.wat')
 shell['index.html']=read('dist/index.html')
   .replace(/<script type="module">[\s\S]*?<\/script>/,'<script type="module" src="start.js"></script>')
@@ -22,11 +22,8 @@ for(const [base, count] of [['assets.tar.zst',5],['blender.wasm.zst',3],['wgsl-c
     hashes[file]={size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
   }
 }
-const key=Buffer.from(JSON.parse(shell['manifest.json']).key,'base64')
-const id=createHash('sha256').update(key).digest('hex').slice(0,32).replace(/./g,c=>String.fromCharCode(97+parseInt(c,16)))
 const html=read('portable/setup.html').replace('@@ICON@@',shell['favicon.svg'])
   .replace('@@LAUNCHER@@',()=>read('portable/launch.js').replace('@@HASHES@@',JSON.stringify(hashes)).replace('@@SHELL@@',payload))
-  .replaceAll('@@ID@@',id)
   .replaceAll('@@RUNTIME@@',runtimeURL)
 if (html.indexOf('@@')!==-1) throw Error('Incomplete portable build')
 writeFileSync('portable/Blender.html',html)

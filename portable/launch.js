@@ -14,28 +14,33 @@ async function localFiles() {
   return new Response(data).json()
 }
 
-async function downloadFile(name,signal) {
+async function downloadFile(name,signal,offlineDir) {
   const file = checks[name]
-  const response = await fetch(runtimeURL+name,{
-    credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
-    signal:AbortSignal.any([signal,AbortSignal.timeout(120000)])
-  })
-  if (!response.ok) throw Error('GitHub returned HTTP '+response.status+' for '+name)
-  const data = new Uint8Array(await response.arrayBuffer())
+  let data
+  if (offlineDir) {
+    data = await require('node:fs/promises').readFile(require('node:path').join(offlineDir,name))
+  } else {
+    const response = await fetch(runtimeURL+name,{
+      credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
+      signal:AbortSignal.any([signal,AbortSignal.timeout(120000)])
+    })
+    if (!response.ok) throw Error('GitHub returned HTTP '+response.status+' for '+name)
+    data = new Uint8Array(await response.arrayBuffer())
+  }
   if (data.length!==file.size || await digest(data)!==file.sha256)
-    throw Error('Verification failed for '+name+'. No unverified data was installed.')
+    throw Error('Verification failed for '+name+'. Discarded the unverified data.')
   return data
 }
 
 // Bound parallel transfers and stop the rest if any one fails. The caller can
 // reuse verified parts on retry without trusting anything from the network.
-async function downloadFiles(names,save) {
+async function downloadFiles(names,save,offlineDir) {
   const pending = names.values()
   const controller = new AbortController()
   async function worker() {
     for (const name of pending) {
       if (controller.signal.aborted) return
-      const data = await downloadFile(name,controller.signal)
+      const data = await downloadFile(name,controller.signal,offlineDir)
       if (controller.signal.aborted) return
       await save(name,data)
     }
@@ -47,83 +52,101 @@ async function downloadFiles(names,save) {
   }
 }
 
-// Only the local extension entry page is visible to file URLs. It has no
-// access to the source file, other sites, or arbitrary files on the device.
-async function openInstalled(retries = 0) {
-  const target='chrome-extension://@@ID@@/index.html'
-  for(let attempt=0; attempt<=retries; attempt++) {
+// An in-process protocol supplies isolation headers. There is no TCP listener,
+// disk-backed HTTP cache or Node access in the document that runs Blender.
+async function openWindow() {
+  const {app,BrowserWindow,session,protocol}=require('electron')
+  const fs=require('node:fs')
+  const path=require('node:path')
+  const origin='blender://local/'
+  protocol.registerSchemesAsPrivileged([{
+    scheme:'blender',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true}
+  }])
+  app.enableSandbox()
+  app.setName('Blender Web')
+  app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+  app.commandLine.appendSwitch('disable-http-cache')
+  await app.whenReady()
+  const files=new Map(Object.entries(await localFiles()))
+  const offlineDir=process.env.BLENDER_OFFLINE_DIR
+  const progress={done:0,total:progressTotal,offline:!!offlineDir,error:''}
+  let loading=false
+  async function prepare() {
+    if (loading || progress.done===progress.total) return
+    loading=true
+    progress.error=''
     try {
-      if ((await fetch(target,{cache:'no-store'})).ok) {
-        location.replace(target)
-        return true
-      }
-    } catch { /* Not yet installed in this browser profile. */ }
-    if(attempt<retries) await new Promise(resolve=>setTimeout(resolve,250))
+      await downloadFiles(Object.keys(checks).filter(name=>!files.has(name)),(name,data)=>{
+        files.set(name,data)
+        progress.done+=data.byteLength
+      },offlineDir)
+    } catch (e) {
+      progress.error=(offlineDir?'Local runtime unavailable. ':'Cannot load Blender from GitHub. ')+e.message
+    } finally {loading=false}
   }
-  return false
-}
-
-async function setup() {
-  const status = document.querySelector('#status')
-  const auto = location.hash==='#launch'
-  if(location.protocol==='file:' && location.hash!=='#setup' && await openInstalled(auto ? 16 : 0)) return
-  document.querySelector('main').hidden=false
-  document.querySelector('#waiting').hidden=true
-  document.querySelector('#open').onclick=async()=>{
-    if(!await openInstalled()) document.querySelector('#missing').textContent='Load the folder in this browser profile first, or choose Blender Web (Offline) in the extensions menu.'
+  const ses=session.fromPartition('blender-memory',{cache:false})
+  ses.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false))
+  ses.setPermissionCheckHandler(()=>false)
+  const headers={
+    'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp',
+    'Cross-Origin-Resource-Policy':'same-origin','Cache-Control':'no-store',
+    'Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data:; worker-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
   }
-  if(auto) status.textContent='This browser did not load the local extension. Use Load unpacked with the app folder printed in the terminal.'
-  const install = document.querySelector('#install')
-  const progress = document.querySelector('progress')
-  const verified = new Map()
-  if (!window.showDirectoryPicker || !window.DecompressionStream || !window.AbortSignal?.any) {
-    status.textContent='Open this file in a recent desktop Chrome or Chromium browser, or use the Node.js option below.'
-    install.disabled=true
-    return
+  const types={html:'text/html; charset=utf-8',js:'text/javascript',json:'application/json',svg:'image/svg+xml',txt:'text/plain; charset=utf-8'}
+  ses.protocol.handle('blender', request=>{
+    if (!request.url.startsWith(origin) || request.method!=='GET') return new Response(null,{status:403})
+    const name=new URL(request.url).pathname.slice(1)
+    if(name==='index.html') progress.error=''
+    if(name==='progress.json' && !progress.error) void prepare()
+    const data=name==='progress.json' ? JSON.stringify(progress) : files.get(name)
+    if (data===undefined) return new Response(null,{status:404})
+    return new Response(data,{headers:{...headers,'Content-Type':types[name.split('.').pop()] || 'application/octet-stream'}})
+  })
+  const win=new BrowserWindow({
+    width:1440,height:900,backgroundColor:'#272727',title:'Blender Web',
+    webPreferences:{session:ses,contextIsolation:true,sandbox:true,nodeIntegration:false,devTools:false}
+  })
+  win.setMenu(null)
+  win.webContents.setWindowOpenHandler(({url})=>({
+    action:url===origin+'notices.txt'?'allow':'deny'
+  }))
+  win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(origin)) e.preventDefault()})
+  win.on('closed',()=>app.quit())
+  const pendingSaves=new Set()
+  function notify(message) {
+    if(!win.isDestroyed()) {
+      win.webContents.executeJavaScript('window.__blenderNotify?.('+JSON.stringify(message)+')').catch(()=>{})
+    }
   }
-  function report() {
-    progress.max=progressTotal
-    progress.value=[...verified.values()].reduce((sum,part)=>sum+part.length,0)
-    status.textContent='Verified '+(progress.value/1e6).toFixed(1)+' of '+(progressTotal/1e6).toFixed(1)+' MB from GitHub'
-  }
-  async function ensureEmpty(folder) {
-    for await (const entry of folder.keys())
-      throw Error('Blender Web already contains files. Choose a different location to avoid overwriting them.')
-  }
-  install.onclick=async()=>{
-    install.disabled=true
+  win.on('close',event=>{
+    if(pendingSaves.size) {
+      event.preventDefault()
+      notify('Finishing your save. Close the window after it completes.')
+    }
+  })
+  ses.on('will-download',(event,item)=>{
+    if(!item.getURL().startsWith('blob:'+origin)) return event.preventDefault()
+    const name=path.basename(item.getFilename()).replace(/[\\/:*?"<>|]/g,'_')
+    if(!name || name.startsWith('.')) return event.preventDefault()
     try {
-      const parent=await showDirectoryPicker({mode:'readwrite'})
-      const folder=await parent.getDirectoryHandle('Blender Web',{create:true})
-      await ensureEmpty(folder)
-      progress.hidden=false
-      report()
-      await downloadFiles(Object.keys(checks).filter(name=>!verified.has(name)),(name,data)=>{
-        verified.set(name,data)
-        report()
+      const dir=app.getPath('downloads')
+      fs.mkdirSync(dir,{recursive:true})
+      const {ext,name:base}=path.parse(name)
+      let dest=path.join(dir,name)
+      for(let i=1;pendingSaves.has(dest)||fs.lstatSync(dest,{throwIfNoEntry:false});++i)
+        dest=path.join(dir,base+' ('+i+')'+ext)
+      item.setSavePath(dest)
+      pendingSaves.add(dest)
+      item.once('done',(_event,state)=>{
+        pendingSaves.delete(dest)
+        notify(state==='completed'?'Saved '+dest:'Save failed. Please export again before closing.')
       })
-      status.textContent='Writing the verified files…'
-      const files=await localFiles()
-      await ensureEmpty(folder)
-      // Write the extension manifest last so an incomplete install cannot load.
-      const manifest=files['manifest.json']
-      delete files['manifest.json']
-      for(const [name,data] of [...verified,...Object.entries(files),['manifest.json',manifest]]) {
-        const target=await folder.getFileHandle(name,{create:true})
-        const stream=await target.createWritable()
-        await stream.write(data)
-        await stream.close()
-      }
-      verified.clear()
-      status.textContent='Ready. Select “'+parent.name+' / Blender Web” in Load unpacked below.'
-      install.textContent='Installed'
-      return
-    } catch(e) {
-      status.textContent=e.name==='AbortError'?'Folder selection cancelled.':e.message
-      install.textContent='Try again'
-    } finally { progress.hidden=true }
-    install.disabled=false
-  }
+    } catch(error) {
+      event.preventDefault()
+      notify('Cannot save to Downloads. '+error.message)
+    }
+  })
+  await win.loadURL(origin+'index.html')
 }
 
 async function launch() {
@@ -131,63 +154,59 @@ async function launch() {
   const path=require('node:path')
   const os=require('node:os')
   const {spawn}=require('node:child_process')
-  const {createHash}=require('node:crypto')
-  const home=os.homedir()
-  const base=process.env.XDG_DATA_HOME || process.env.LOCALAPPDATA || path.join(home,'.local/share')
-  const root=path.resolve(base,'blender-web-portable')
-  const folder=path.join(root,'app')
-  fs.mkdirSync(root,{recursive:true,mode:0o700})
-  const source=await localFiles()
-  const valid=(name,hash)=>{
-    try {return createHash('sha256').update(fs.readFileSync(path.join(folder,name))).digest('hex')===hash}
-    catch {return false}
-  }
-  const missing=Object.keys(checks).filter(name=>!valid(name,checks[name].sha256))
-  if(missing.length && process.argv.includes('--offline'))
-    throw Error('The cached engine is missing or damaged. Run again without --offline to download it.')
-  fs.mkdirSync(folder,{recursive:true,mode:0o700})
-  function write(name,data) {
-    const target=path.join(folder,name)
-    const tmp=target+'.'+process.pid+'.tmp'
-    fs.writeFileSync(tmp,data,{flag:'wx'})
-    fs.renameSync(tmp,target)
-  }
-  if(missing.length) {
-    console.log('Downloading '+missing.length+' verified files from TheFlyingGoat/blender-web…')
-    await downloadFiles(missing,write)
-  }
-  for(const [name,data] of Object.entries(source)) {
-    if(!valid(name,createHash('sha256').update(data).digest('hex'))) write(name,data)
-  }
-  const dir=fs.realpathSync(folder)
-  console.log('Offline app ready at '+dir)
-  if(process.argv.includes('--prepare-only')) return
-  const candidates=[
-    process.env.BLENDER_CHROMIUM,
-    path.join(home,'.cache/ms-playwright/chromium-1254/chrome-linux64/chrome'),
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    ...process.env.PATH.split(path.delimiter).flatMap(p=>['chromium','chromium-browser','chromium.exe'].map(bin=>path.join(p,bin)))
-  ]
-  const chrome=candidates.find(p=>p && fs.existsSync(p))
-  if(!chrome) {
-    console.log('Open chrome://extensions, enable Developer mode and Load unpacked using the folder above.')
-    return
-  }
-  const url=require('node:url').pathToFileURL(__filename).href+'#launch'
-  const args=['--no-first-run','--no-default-browser-check','--disable-background-networking',
-    '--user-data-dir='+path.join(root,'profile'),'--load-extension='+dir,
-    '--app='+url,'--window-size=1440,900']
+  const args=process.argv.slice(2)
+  const perf=args.includes('--performance')
   const env={...process.env}
-  if(process.platform==='linux') {
-    args.push('--enable-features=Vulkan')
-    if(env.DISPLAY) args.push('--ozone-platform=x11','--use-angle=vulkan','--disable-vulkan-surface')
-    if(process.argv.includes('--performance')) env.VK_DRIVER_FILES='/usr/share/vulkan/icd.d/nvidia_icd.json'
+  if(args.includes('--offline')) {
+    env.BLENDER_OFFLINE_DIR=path.resolve(env.BLENDER_WEB_DIST||path.join(__dirname,'../dist'))
+  } else delete env.BLENDER_OFFLINE_DIR
+  const linux=process.platform==='linux'
+  const exe=process.platform==='win32'?'electron.exe':'electron'
+  const candidates=[
+    env.BLENDER_ELECTRON,
+    path.join(os.homedir(),'.local/opt/blender-web/electron',exe),
+    '/Applications/Electron.app/Contents/MacOS/Electron',
+    ...(env.PATH||'').split(path.delimiter).filter(Boolean).map(dir=>path.join(dir,exe))
+  ]
+  let binary=candidates.find(f=>f && fs.existsSync(f))
+  if(!binary) {
+    try {binary=require('electron')} catch {}
   }
-  console.log('Launching Chromium…')
-  const child=spawn(chrome,args,{env,detached:true,stdio:'ignore'})
-  child.on('error',e=>{console.error(e.message);process.exitCode=1})
-  child.unref()
+  if(!binary) throw Error('Install Electron or set BLENDER_ELECTRON to its executable.')
+  // Electron treats .html as a plain web page. Give it a temporary CommonJS
+  // entry point. All runtime bytes stay in the main process, never in this file.
+  const temp=linux && fs.existsSync('/dev/shm')?'/dev/shm':os.tmpdir()
+  const profile=fs.mkdtempSync(path.join(temp,'blender-web-'))
+  try {
+    const main=path.join(profile,'launcher.cjs')
+    fs.writeFileSync(main,'require('+JSON.stringify(__filename)+')\n',{mode:0o600})
+    const flags=['--user-data-dir='+profile,'--disable-background-networking']
+    if(linux) {
+      env.XDG_CACHE_HOME=path.join(profile,'cache')
+      env.XDG_CONFIG_HOME=path.join(profile,'config')
+      env.XDG_STATE_HOME=path.join(profile,'state')
+      env.MESA_SHADER_CACHE_DISABLE='true'
+      env.__GL_SHADER_DISK_CACHE='0'
+      env.TMPDIR=profile
+      flags.push('--enable-features=Vulkan')
+      if(env.DISPLAY) flags.push('--ozone-platform=x11','--use-angle=vulkan','--disable-vulkan-surface')
+      const nvidia='/usr/share/vulkan/icd.d/nvidia_icd.json'
+      if(perf && fs.existsSync(nvidia)) env.VK_DRIVER_FILES=nvidia
+    }
+    const child=spawn(binary,[...flags,main],{env,stdio:'inherit'})
+    await new Promise((resolve,reject)=>{
+      child.once('error',reject)
+      child.once('exit',code=>{process.exitCode=code??1;resolve()})
+    })
+  } finally {
+    await fs.promises.rm(profile,{recursive:true,force:true,maxRetries:6,retryDelay:100})
+  }
 }
 
-if(typeof document==='undefined') launch().catch(e=>{console.error(e.message);process.exitCode=1})
-else setup()
+if(typeof document==='undefined') {
+  if(process.versions.electron) {
+    openWindow().catch(error=>{console.error(error);require('electron').app.exit(1)})
+  } else {
+    launch().catch(error=>{console.error(error.message);process.exitCode=1})
+  }
+}

@@ -1,24 +1,26 @@
-# Blender in the browser
+# Blender in a local web window
 
-This offline app boots Blender 5.3 Alpha directly into the standard Layout workspace. Blender itself draws the viewport, menus, outliner, properties and timeline. There is no replacement editor. This is an independent integration of Puter's open-source WebAssembly build.
+This independent project runs Puter's WebAssembly build of Blender 5.3 Alpha. Blender draws its own viewport, menus, outliner, properties and timeline. You do not need desktop Blender, a GitHub account, a browser extension, Developer Mode, DevTools or a local server.
 
-## One-file distribution without a server
+## One-file launcher
 
-Open **[Blender.html](portable/Blender.html)** on GitHub and choose **Download raw file**. This is the only file you need to distribute. During setup, the launcher fetches about 62 MB directly from [this repository’s pinned runtime](https://github.com/TheFlyingGoat/blender-web/tree/c4fe662bb8a8d110dfe293dc2c0ed8ea949bef2e/dist). It verifies each file’s size and SHA-256 hash. You can run Blender offline afterward. No local server, GitHub account or desktop Blender installation is required.
+Open **[Blender.html](portable/Blender.html)** on GitHub and choose **Download raw file**. The launcher is about 68 KB. It needs a desktop with a working WebGPU adapter, Node.js 22 or newer, and Electron. Tested on Linux with Node.js 22 and Electron 40.9.3.
 
-Blender needs WebGPU and shared memory for its rendering workers. A plain file URL cannot supply the required isolation headers. The launcher uses an unpacked Chromium extension with [cross-origin isolation](https://developer.chrome.com/docs/extensions/reference/manifest/cross-origin-opener-policy). The extension requests no browser or host permissions. Its entry page is accessible from local files so the HTML can reopen it.
+In the folder containing the download, run the following command.
 
-**Browser setup** requires a recent desktop Chrome or Chromium with WebGPU, folder selection and unpacked extensions enabled.
+```sh
+node Blender.html
+```
 
-1. Open Blender.html. Click **Choose folder and download** and select a parent directory. Leave the new **Blender Web** folder in place after setup. The installer will not overwrite a nonempty folder.
-2. In `chrome://extensions`, enable Developer mode and use **Load unpacked** to select Blender Web. Return to the HTML and click **Open Blender**.
-3. Open the same HTML in that profile to launch offline. The extensions menu also has **Blender Web (Offline)**. Append `#setup` to the HTML file URL to see the instructions again.
+The launcher looks for Electron on PATH, in a local Electron package or at the path set in `BLENDER_ELECTRON`. Opening the HTML in a regular browser displays instructions. A file URL cannot supply the cross-origin isolation headers required by Blender's shared memory workers. Electron supplies them through an in-process protocol in a sandboxed window. No network port is opened.
 
-**Automatic setup** uses Node.js 22+ and Chromium with unpacked extension support. Run `node Blender.html` in the download directory. The same HTML file works as a Node script. Node verifies the cache, downloads missing resources and opens a separate Chromium profile. No npm install or server is needed. Use `node Blender.html --offline` to forbid downloads or `node Blender.html --prepare-only` to prepare the folder for manual installation. If Chromium is not detected, set `BLENDER_CHROMIUM` to its executable or load the printed folder manually. On Linux the default cache is `~/.local/share/blender-web-portable`. The two launch methods use separate profiles. Save work as .blend files before switching.
+Each fresh start downloads about 62.3 MB directly from [the pinned GitHub revision](https://github.com/TheFlyingGoat/blender-web/tree/c4fe662bb8a8d110dfe293dc2c0ed8ea949bef2e/dist). The launcher verifies file sizes and SHA-256 hashes before use. It keeps verified files in memory for retries and reloads. The browser session is ephemeral. On Linux with /dev/shm the temporary profile also lives in RAM. Other systems use the OS temporary directory for the profile. The launcher removes it on normal exit.
 
-To build from source, run `npm ci` and then `npm run build` to regenerate the single HTML from portable/ and the browser build. Run `node --test scripts/*.test.mjs` to check the package and renderer.
+**Save before closing or reloading.** Temporary files, preferences and unsaved edits disappear with the session. Ctrl S writes a .blend file to Downloads and shows its path when complete. Existing files are preserved under their original names. Ctrl O lets you choose files. Double-click the project in Blender under /mnt/ to open it. Dragging files into the window also stages them there. The launcher never needs access to an entire project folder or uploads your files.
 
-**Updating the runtime** — Each HTML launcher uses a fixed GitHub commit, so a change to main cannot silently change its downloads. When changing the engine, assets, shader cache or dist/blender.js, publish those files first. Set `runtimeURL` in scripts/build-portable.mjs to that commit’s dist directory, rebuild the matching checkout, and distribute the new HTML. Existing installations can keep using the cached version.
+For offline use with a complete checkout, run `node portable/Blender.html --offline` from the repository root. A standalone HTML can use `--offline` with `BLENDER_WEB_DIST` set to the matching dist directory. Offline mode checks the same hashes and never falls back to downloading.
+
+Run `npm ci` and `npm run build` to regenerate the HTML. Run `node --test scripts/*.test.mjs` to check the launcher and renderer. When updating the engine, assets, shader cache or dist/blender.js, publish those files first. Set runtimeURL in scripts/build-portable.mjs to that commit's dist directory and rebuild the matching checkout.
 
 ## Optional localhost mode
 

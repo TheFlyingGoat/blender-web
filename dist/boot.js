@@ -49,11 +49,11 @@ var log = (message) => {
 window.addEventListener("error", (e) => {
   if (!window.__BGUI__?.window) fail(e.message || "Blender could not start on this GPU.");
 });
-var packaged = location.protocol === "chrome-extension:";
+var inMemory = location.protocol === "blender:";
 async function unpack(name, count) {
   const decoder = new ZSTDDecoder();
   const [sizes, buffers] = await Promise.all([
-    fetch(packaged ? "sizes.json" : "manifest.json").then((r) => r.json()),
+    fetch("manifest.json").then((r) => r.json()),
     Promise.all(Array.from({ length: count }, async (_, i) => {
       const part = await fetch(name + ".0" + i);
       if (!part.ok) throw Error("Cannot load " + name);
@@ -72,15 +72,15 @@ async function unpack(name, count) {
   return bytes;
 }
 async function loadEngine() {
-  if (packaged) return WebAssembly.compile(await unpack("blender.wasm.zst", 3));
+  if (inMemory) return WebAssembly.compile(await unpack("blender.wasm.zst", 3));
   const response = await fetch("blender.wasm");
   if (response.status === 404) return WebAssembly.compile(await unpack("blender.wasm.zst", 3));
   if (!response.ok) throw Error("Failed to load Blender");
   return WebAssembly.compileStreaming(response);
 }
 async function loadAssets() {
-  const overlay = packaged ? null : fetch("python-startup.tar").then((r) => r.ok ? r.arrayBuffer() : null).catch(() => null);
-  const response = packaged ? null : await fetch("assets.tar");
+  const overlay = inMemory ? null : fetch("python-startup.tar").then((r) => r.ok ? r.arrayBuffer() : null).catch(() => null);
+  const response = inMemory ? null : await fetch("assets.tar");
   if (response && !response.ok && response.status !== 404) throw Error("Failed to load Blender assets");
   const bytes = response?.ok ? new Uint8Array(await response.arrayBuffer()) : await unpack("assets.tar.zst", 5);
   const index = indexTar(bytes);
@@ -221,6 +221,10 @@ var idbOpen = () => new Promise((res, rej) => {
 });
 async function prepareShaders() {
   const seed = fetch("wgsl-cache.json").then((r) => r.ok ? r.json() : []).catch(() => []);
+  if (inMemory) {
+    globalThis.__WGSL_CACHE__ = new Map(await seed);
+    return;
+  }
   const stored = idbOpen().then(async (db) => {
     const rows2 = await new Promise((resolve, reject) => {
       const req = db.transaction("wgsl").objectStore("wgsl").getAll();
@@ -342,6 +346,7 @@ function notice(message) {
     n.hidden = true;
   }, 4800);
 }
+if (inMemory) window.__blenderNotify = notice;
 async function importFiles(files) {
   for (const file of files) {
     if (!file.name || file.name.includes("/") || [".", ".."].includes(file.name)) continue;
@@ -417,8 +422,12 @@ window.Module = {
   },
   preRun: [function() {
     try {
-      ENV.BLENDER_WEB_OPFS = "1";
-      ENV.HOME = "/opfs/home";
+      if (inMemory) {
+        ENV.HOME = "/tmp";
+      } else {
+        ENV.BLENDER_WEB_OPFS = "1";
+        ENV.HOME = "/opfs/home";
+      }
       ENV.BLENDER_SYSTEM_RESOURCES = "/assets/5.3";
       ENV.BLENDER_SYSTEM_PYTHON = "/assets";
       ENV.PYTHONHOME = "/assets";
