@@ -1,50 +1,41 @@
 #!/usr/bin/env bash
+# Optional Linux browser selection for systems where WebGPU needs Vulkan.
+# Opening the standalone HTML from a WebGPU-capable browser works by itself.
 set -eu
 cd -- "$(dirname -- "$(readlink -f -- "$0")")"
-export PATH="$HOME/.local/bin:$PATH"
-url=http://127.0.0.1:8175
-unit=blender-web-local
-if ! systemctl --user is-active --quiet "$unit.service"; then
-    systemd-run --user --quiet --collect --unit="$unit" --working-directory="$PWD" \
-        --setenv=PORT=8175 "$(command -v node)" "$PWD/server.js"
-fi
-for attempt in {1..50}; do
-    if curl --noproxy '*' --silent --fail "$url/manifest.json" | cmp --silent - dist/manifest.json; then
-        break
-    fi
-    sleep .1
+file="$PWD/portable/Blender-Offline.html"
+performance=false
+for argument in "$@"; do
+  case "$argument" in
+    --performance) performance=true ;;
+    --github) file="$PWD/portable/Blender.html" ;;
+    --server-only) exec node server.js ;;
+    *) printf 'Unknown argument %s\n' "$argument" >&2; exit 2 ;;
+  esac
 done
-if ! systemctl --user is-active --quiet "$unit.service" || ! curl --noproxy '*' --silent --fail "$url/" | cmp --silent - dist/index.html; then
-    message="Blender could not start on 127.0.0.1:8175. Check the local service and port."
-    echo "$message" >&2
-    if command -v notify-send >/dev/null; then notify-send "Blender Web (Local)" "$message"; fi
-    exit 1
+if [[ ! -f $file ]]; then
+  echo 'Download Blender-Offline.html into portable/ or run node scripts/build-portable.mjs to build it.' >&2
+  exit 1
 fi
-if [[ ${1-} == --server-only ]]; then exit 0; fi
-# Use a separate Chromium profile so the Linux GPU choice applies only to Blender.
-chromium="$HOME/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome"
-if [[ ! -x "$chromium" ]]; then
-    chromium=$(command -v chromium || command -v google-chrome || true)
+browser=$(command -v chromium || command -v google-chrome || true)
+if [[ -z $browser ]]; then
+  for candidate in "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome; do
+    if [[ -x $candidate ]]; then browser="$candidate"; fi
+  done
 fi
-if [[ -z "$chromium" ]]; then exec xdg-open "$url/"; fi
-profile=profile
-gpu_flags=()
-if [[ ${1-} == --performance ]]; then
-    driver=/usr/share/vulkan/icd.d/nvidia_icd.json
-    if [[ ! -r $driver ]] || ! grep -qsx 0x10de /sys/class/drm/card*/device/vendor; then
-        echo "The performance profile needs the NVIDIA Vulkan driver and GPU. Run ./launch-local.sh for the standard profile." >&2
-        exit 1
-    fi
-    # Chromium only applies GPU options on the first launch of each profile.
-    # Keep this profile independent even if the normal app is already open.
-    profile=profile-nvidia
-    export VK_DRIVER_FILES="$driver"
-    gpu_flags=(--use-angle=vulkan --disable-vulkan-surface)
-    # This Chromium build needs X11 or XWayland for Vulkan presentation.
-    if [[ -n ${DISPLAY-} ]]; then gpu_flags+=(--ozone-platform=x11); fi
+if [[ -z $browser || -z ${XDG_RUNTIME_DIR:-} ]]; then exec xdg-open "$file"; fi
+gpu=default
+if [[ $performance == true && -r /usr/share/vulkan/icd.d/nvidia_icd.json ]]; then
+  gpu=nvidia
 elif [[ -r /usr/share/vulkan/icd.d/radeon_icd.json ]] && grep -qsx 0x1002 /sys/class/drm/card*/device/vendor; then
-    export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json
+  gpu=radeon
 fi
-exec "$chromium" --no-first-run --no-default-browser-check --disable-background-networking \
-    --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/blender-web-local/$profile" \
-    --enable-features=Vulkan "${gpu_flags[@]}" --window-size=1440,900 --app="$url/"
+if [[ $gpu != default ]]; then export VK_DRIVER_FILES="/usr/share/vulkan/icd.d/${gpu}_icd.json"; fi
+flags=(--enable-features=Vulkan)
+if [[ -n ${DISPLAY:-} ]]; then
+  flags+=(--ozone-platform=x11 --use-angle=vulkan --disable-vulkan-surface)
+fi
+export MESA_SHADER_CACHE_DISABLE=true __GL_SHADER_DISK_CACHE=0
+exec "$browser" --no-first-run --no-default-browser-check --disable-background-networking \
+  --disable-gpu-shader-disk-cache --user-data-dir="$XDG_RUNTIME_DIR/blender-file-$gpu" \
+  --window-size=1440,980 "${flags[@]}" "$file"

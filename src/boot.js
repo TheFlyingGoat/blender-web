@@ -6,15 +6,16 @@ const log=message=>{if (!message.includes('WGPU_') || message.includes('FIRST_CO
 window.addEventListener('error',e=>{if(!window.__BGUI__?.window)fail(e.message||'Blender could not start on this GPU.')})
 import { ZSTDDecoder } from "zstddec";
 
-const inMemory = location.protocol === "blender:";
+const fileRuntime = window.__blenderFileRuntime;
 
 // Older Node versions have no built-in Zstandard decoder. Keep the original
 // compressed files usable, without retaining big decoder buffers on the fast path.
 async function unpack(name, count) {
   const decoder = new ZSTDDecoder();
   const [sizes, buffers] = await Promise.all([
-    fetch("manifest.json").then(r => r.json()),
+    fileRuntime ? fileRuntime.sizes : fetch("manifest.json").then(r => r.json()),
     Promise.all(Array.from({length:count}, async (_,i) => {
+      if (fileRuntime) return fileRuntime.take(name+".0"+i);
       const part = await fetch(name+".0"+i);
       if (!part.ok) throw Error("Cannot load "+name);
       return new Uint8Array(await part.arrayBuffer());
@@ -30,7 +31,7 @@ async function unpack(name, count) {
 }
 
 async function loadEngine() {
-  if (inMemory) return WebAssembly.compile(await unpack("blender.wasm.zst",3));
+  if (fileRuntime) return WebAssembly.compile(fileRuntime.singleThread(await unpack("blender.wasm.zst",3)));
   const response = await fetch("blender.wasm");
   if (response.status===404) return WebAssembly.compile(await unpack("blender.wasm.zst",3));
   if (!response.ok) throw Error("Failed to load Blender");
@@ -39,8 +40,8 @@ async function loadEngine() {
 
 async function loadAssets() {
   // CPython validates this optional overlay against the original source.
-  const overlay=inMemory ? null : fetch("python-startup.tar").then(r=>r.ok ? r.arrayBuffer() : null).catch(()=>null);
-  const response=inMemory ? null : await fetch("assets.tar");
+  const overlay=fileRuntime ? null : fetch("python-startup.tar").then(r=>r.ok ? r.arrayBuffer() : null).catch(()=>null);
+  const response=fileRuntime ? null : await fetch("assets.tar");
   if (response && !response.ok && response.status!==404) throw Error("Failed to load Blender assets");
   const bytes=response?.ok ? new Uint8Array(await response.arrayBuffer()) : await unpack("assets.tar.zst",5);
   const index=indexTar(bytes);
@@ -185,11 +186,12 @@ const idbOpen = () => new Promise((res, rej) => {
 });
 
 async function prepareShaders() {
-  const seed = fetch("wgsl-cache.json").then(r => r.ok ? r.json() : []).catch(()=>[]);
-  if (inMemory) {
-    globalThis.__WGSL_CACHE__ = new Map(await seed)
-    return
+  if (fileRuntime) {
+    const seed = new TextDecoder().decode(fileRuntime.take("wgsl-cache.json"));
+    globalThis.__WGSL_CACHE__ = new Map(JSON.parse(seed));
+    return;
   }
+  const seed = fetch("wgsl-cache.json").then(r => r.ok ? r.json() : []).catch(()=>[]);
   const stored = idbOpen().then(async db => {
     const rows = await new Promise((resolve,reject) => {
       const req=db.transaction("wgsl").objectStore("wgsl").getAll();
@@ -234,6 +236,9 @@ const scan = (t) => {
 };
 const canvas = document.getElementById("canvas");
 const fitCanvas = () => {
+  // After transfer, WebGPU resizes the OffscreenCanvas on Blender's resize
+  // callback. Writing to the DOM canvas at that point throws InvalidStateError.
+  if (canvas.controlTransferredOffscreen) return;
   if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
@@ -311,6 +316,7 @@ window.__blenderSaveDownload = (path) => {
     a.download = name;
     document.body.appendChild(a);
     a.click();
+    notice("Downloading " + name + ". Check Downloads before closing.");
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 15000);
     try { window.Module.FS.unlink(path); } catch (e) {}
@@ -325,7 +331,6 @@ function notice(message){
   n.hidden=false;n.textContent=message
   clearTimeout(timer);timer=setTimeout(()=>{n.hidden=true},4800)
 }
-if (inMemory) window.__blenderNotify = notice;
 async function importFiles(files){
   for(const file of files){
     if(!file.name || file.name.includes('/') || ['.','..'].includes(file.name)) continue
@@ -378,8 +383,9 @@ window.Module = {
     return {};
   },
   preRun: [function () {
+    const ENV = window.Module.ENV;
     try {
-      if (inMemory) {
+      if (fileRuntime) {
         // Keep preferences, autosaves and temporary imports in WasmFS only.
         ENV.HOME = "/tmp";
       } else {
@@ -420,8 +426,12 @@ window.Module = {
   onAbort: (w) => { log("ABORT: " + w); fail("Failed to start: " + w); },
 };
 
-  log("loading Blender…");
+log("loading Blender…");
+if (fileRuntime) {
+  fileRuntime.start(window.Module);
+} else {
   const s = document.createElement("script");
   s.src = "blender.js";
   s.onerror=()=>fail("The Blender runtime could not be loaded.")
   document.body.appendChild(s);
+}

@@ -1,136 +1,118 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {fileURLToPath} from 'node:url'
-import {createRequire} from 'node:module'
+import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
-import {runInNewContext} from 'node:vm'
+import {Script,runInNewContext} from 'node:vm'
+import zlib from 'node:zlib'
+import {buildPortable} from './build-portable.mjs'
+import {pageRuntime} from './page-runtime.mjs'
 
-const read = file => readFileSync(new URL('../'+file, import.meta.url))
-const html = read('portable/Blender.html').toString()
-function launcher(fetch, overrides={}) {
-  return runInNewContext(html.slice(0,html.indexOf("if(typeof document==='undefined')"))+
-    '({runtimeURL, checks, downloadFiles, localFiles, digest, openWindow})',
-    {Blob, Response, DecompressionStream, Uint8Array, atob, crypto, fetch, AbortController, AbortSignal, URL, require:createRequire(import.meta.url), ...overrides})
+const read=file=>readFileSync(new URL('../'+file,import.meta.url))
+const html=read('portable/Blender.html').toString()
+
+function loader(page,overrides={}) {
+  const script=page.slice(page.lastIndexOf('<script>')+8,page.lastIndexOf('</script>'))
+  const sha=createHash('sha256').update(script).digest('base64')
+  assert.ok(page.includes("'sha256-"+sha+"'"))
+  new Script(script)
+  const context={Blob,Response,DecompressionStream,Uint8Array,atob,crypto,AbortSignal,AbortController,...overrides}
+  return runInNewContext(script.slice(0,script.indexOf('const label='))+
+    '({runtimeURL,checks,digest,readPart,loadParts,files,take,unpackShell})',context)
 }
 
-test('single HTML contains the current shell and no extension installer', async () => {
+test('the small browser launcher is current, self-booting and under 100 KB',async()=>{
   assert.ok(Buffer.byteLength(html)<100000)
-  const files = await launcher().localFiles()
-  for (const name of ['boot.js','notices.txt','LICENSE.txt'])
-    assert.equal(files[name],read('dist/'+name).toString())
-  assert.equal(files['manifest.json'],read('dist/manifest.json').toString())
-  assert.equal(files['start.js'],read('portable/start.js').toString())
-  assert.match(files['index.html'],/src="start.js"/)
-  assert.doesNotMatch(html,/chrome-extension:|chrome:\/\/extensions|--load-extension|--no-sandbox|--disable-web-security|--remote-debugging|showDirectoryPicker/)
+  assert.ok(html===buildPortable(false),'Rebuild portable/Blender.html')
+  assert.doesNotMatch(html,/require\(|chrome-extension:|showDirectoryPicker|--disable-web-security|--no-sandbox|nodeIntegration|localhost|127\.0\.0\.1/)
+  const {script,notices}=await loader(html).unpackShell()
+  assert.ok(script.includes(read('dist/boot.js').toString()))
+  assert.ok(script.includes(read('portable/single-thread.js').toString()))
+  assert.ok(notices.includes(read('dist/LICENSE.txt').toString()))
+  const glue=pageRuntime(read('dist/blender.js').toString())
+  assert.doesNotMatch(glue,/new Worker\(|!!globalThis\.SharedArrayBuffer/)
+  assert.match(glue,/new PageTask\(/)
+  assert.match(glue,/await WebAssembly\.instantiate\(wasmModule/)
+  new Script(script.replace('/* EMBED_RUNTIME */',()=>glue))
+  assert.throws(()=>pageRuntime('mismatched glue'),/Emscripten/)
 })
 
-test('the only downloads are pinned GitHub runtime files',async () => {
-  const {checks,runtimeURL,digest}=launcher()
-  assert.match(runtimeURL,/^https:\/\/raw\.githubusercontent\.com\/TheFlyingGoat\/blender-web\/[0-9a-f]{40}\/dist\/$/)
-  assert.ok(!html.includes('blender6.tar.gz'))
-  assert.equal(Object.keys(checks).length,10)
-  assert.ok(checks['blender.js'])
-  for(const [name,file] of Object.entries(checks)) {
-    const bytes=read('dist/'+name)
-    assert.equal(file.size,bytes.length)
-    assert.equal(file.sha256,await digest(bytes),name)
+test('the standalone HTML verifies and consumes every embedded part with no network',async()=>{
+  const offline=buildPortable(true)
+  assert.ok(offline.includes("connect-src 'none'"))
+  assert.ok(!offline.includes('raw.githubusercontent.com'))
+  assert.ok(!offline.includes('await fetch('))
+  const blocks=new Map()
+  for(const [,name,textContent] of offline.matchAll(/<script type="application\/octet-stream" id="([^"]+)">([^<]+)<\/script>/g)){
+    blocks.set(name,{textContent,remove:()=>blocks.delete(name)})
   }
+  assert.equal(blocks.size,10)
+  const api=loader(offline,{
+    document:{getElementById:name=>blocks.get(name)},
+    fetch:()=>assert.fail('unexpected network request')
+  })
+  assert.equal(api.runtimeURL,'')
+  let loaded=0
+  await api.loadParts((done,total)=>{
+    assert.ok(done>loaded && done<=total)
+    loaded=done
+  })
+  assert.equal(blocks.size,0)
+  assert.equal(loaded,Object.values(api.checks).reduce((n,part)=>n+part.size,0))
+  for(const name of Object.keys(api.checks)){
+    assert.ok(Buffer.from(api.take(name)).equals(read('dist/'+name)),name)
+  }
+  assert.equal(api.files.size,0)
+  await assert.rejects(api.readPart('blender.js'),/Missing/)
 })
 
-test('retrieve just the requested parts and save verified bytes',async () => {
-  const names=['blender.js','wgsl-cache.json']
+test('browser downloads use a pinned revision and no credentials or disk cache',async()=>{
   const seen=[]
-  const api=launcher(async(url,options)=>{
-    const name=names[seen.length]
-    assert.equal(url,api.runtimeURL+name)
+  const api=loader(html,{fetch:async(url,options)=>{
     assert.equal(options.credentials,'omit')
     assert.equal(options.redirect,'error')
+    assert.equal(options.cache,'no-store')
+    assert.ok(url.startsWith(api.runtimeURL))
+    const name=url.slice(api.runtimeURL.length)
     seen.push(name)
     return new Response(read('dist/'+name))
-  })
-  const saved = []
-  await api.downloadFiles(names,(name,data)=>{
-    assert.deepEqual(Buffer.from(data),read('dist/'+name))
-    saved.push(name)
-  })
-  assert.deepEqual(seen,names)
-  assert.deepEqual(saved.sort(),names)
+  }})
+  assert.match(api.runtimeURL,/^https:\/\/raw\.githubusercontent\.com\/TheFlyingGoat\/blender-web\/[0-9a-f]{40}\/dist\/$/)
+  assert.ok(html.includes('connect-src '+api.runtimeURL))
+  await api.loadParts(()=>{})
+  await api.loadParts(()=>assert.fail('verified parts were fetched twice'))
+  assert.equal(seen.length,10)
+  assert.deepEqual(seen.sort(),Object.keys(api.checks).sort())
+  assert.ok(Buffer.from(api.take('blender.js')).equals(read('dist/blender.js')))
 })
 
-test('reject HTTP errors and tampering before writing a part',async () => {
-  const altered=read('dist/blender.js')
-  altered[42]^=1
+test('network failures and mismatched files cannot start Blender',async()=>{
+  const changed=read('dist/blender.js')
+  changed[42]^=1
   for(const [response,error] of [
     [new Response('',{status:404}),/HTTP 404/],
-    [new Response(altered),/Verification failed/],
-    [new Response(altered.subarray(1)),/Verification failed/]
-  ]) {
-    const api=launcher(async()=>response)
-    await assert.rejects(api.downloadFiles(['blender.js'],()=>assert.fail('bad data was saved')),error)
+    [new Response(changed),/Verification failed/],
+    [new Response(changed.subarray(1)),/Verification failed/]
+  ]){
+    const api=loader(html,{fetch:async()=>response})
+    await assert.rejects(api.readPart('blender.js',new AbortController().signal),error)
+    assert.equal(api.files.size,0)
   }
 })
 
-test('offline loads verify local files without network access', async () => {
-  const api=launcher(()=>assert.fail('unexpected fetch'))
-  const dir=new URL('../dist/',import.meta.url)
-  await api.downloadFiles(['blender.js'],(name,bytes)=>{
-    assert.deepEqual(bytes,read('dist/'+name))
-  },fileURLToPath(dir))
-})
-
-test('the isolated window reuses verified parts in RAM across reloads', async () => {
-  let handle,windowOptions,sandbox=false
-  const noop=()=>{}
-  const ses={
-    setPermissionRequestHandler:noop,setPermissionCheckHandler:noop,on:noop,
-    protocol:{handle(scheme,callback){assert.equal(scheme,'blender');handle=callback}}
-  }
-  const electron={
-    protocol:{registerSchemesAsPrivileged([entry]){assert.equal(entry.privileges.secure,true)}},
-    app:{enableSandbox(){sandbox=true},setName:noop,commandLine:{appendSwitch:noop},whenReady:noop},
-    session:{fromPartition(name,options){
-      assert.doesNotMatch(name,/^persist:/)
-      assert.equal(options.cache,false)
-      return ses
-    }},
-    BrowserWindow:class {
-      constructor(options){windowOptions=options;this.webContents={setWindowOpenHandler:noop,on:noop}}
-      setMenu(){} on(){} loadURL(url){assert.equal(url,'blender://local/index.html')}
-    }
-  }
-  let requests=0
-  const api=launcher(async url=>{
-    requests++
-    return new Response(read('dist/'+new URL(url).pathname.split('/').pop()))
-  },{require:id=>id==='electron'?electron:createRequire(import.meta.url)(id),process:{env:{}}})
-  await api.openWindow()
-  assert.ok(sandbox)
-  const prefs=windowOptions.webPreferences
-  assert.equal(prefs.sandbox,true)
-  assert.equal(prefs.contextIsolation,true)
-  assert.equal(prefs.nodeIntegration,false)
-  assert.equal(prefs.devTools,false)
-  assert.equal(prefs.session,ses)
-  const get=name=>handle({url:'blender://local/'+name,method:'GET'})
-  const index=get('index.html')
-  assert.equal(index.headers.get('Cross-Origin-Opener-Policy'),'same-origin')
-  assert.equal(index.headers.get('Cross-Origin-Embedder-Policy'),'require-corp')
-  assert.equal(index.headers.get('Cache-Control'),'no-store')
-  assert.equal(handle({url:'blender://other/index.html',method:'GET'}).status,403)
-  assert.equal(get('missing').status,404)
-  const progress=()=>get('progress.json').json()
-  const first=await progress()
-  assert.equal(first.done,0)
-  assert.ok(first.total>0)
-  let result=first
-  for(let i=0;i<500 && result.done<result.total;i++){
-    await new Promise(resolve=>setTimeout(resolve,10))
-    result=await progress()
-    assert.equal(result.error,'')
-  }
-  assert.equal(result.done,first.total)
-  assert.deepEqual(Buffer.from(await get('blender.js').arrayBuffer()),read('dist/blender.js'))
-  get('index.html')
-  assert.deepEqual(await progress(),result)
-  assert.equal(requests,Object.keys(api.checks).length)
+test('single-thread changes are guarded and yield a valid Blender Wasm module',t=>{
+  const apply=runInNewContext(read('portable/single-thread.js')+';singleThread')
+  assert.throws(()=>apply(new Uint8Array(0)),/does not match/)
+  if(!zlib.zstdDecompressSync) return t.skip('Use Node 22.15+ for native zstd')
+  const engine=zlib.zstdDecompressSync(Buffer.concat([0,1,2].map(i=>read('dist/blender.wasm.zst.0'+i))))
+  const original=engine[82936964]
+  engine[82936964]=0
+  assert.throws(()=>apply(engine),/does not match/)
+  assert.equal(engine[8932843],3,'no edits may be applied to an unknown build')
+  engine[82936964]=original
+  const adapted=apply(engine)
+  assert.equal(adapted[8932843],2)
+  assert.equal(adapted[8933008],2)
+  assert.equal(adapted[80607070],65)
+  assert.deepEqual([...adapted.subarray(82936964,82936968)],[16,188,4,1])
+  assert.equal(WebAssembly.validate(adapted),true)
 })

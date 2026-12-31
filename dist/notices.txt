@@ -31,6 +31,15 @@ scripts/python-cache.py and scripts/startup-modules.txt to regenerate it.
 These changes were made in December 2026. The editable shell source is
 available alongside this file in boot-source.txt, index.html and blender.js.
 
+The standalone HTML and the GitHub HTML run both Emscripten instances
+in a single page. During startup the loader verifies the original
+compressed parts, then adapts the decoded Wasm in memory. It selects
+synchronous Blender task pools and OpenEXR, and services filesystem calls
+on the same event loop. The original engine files are unchanged. The
+adapter, byte edits and packaging scripts are in portable/single-thread.js,
+scripts/page-runtime.mjs and scripts/build-portable.mjs in the project.
+https://github.com/TheFlyingGoat/blender-web
+
 Blender is distributed under the GNU General Public License v2 or later.
 See LICENSE.txt. The Puter build project includes GPL version 2. The web
 shell modifications are also available under the GPL. No warranty is provided.

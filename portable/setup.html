@@ -1,26 +1,39 @@
-<!--
-/* -->
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
-<title>Blender Web · Local launcher</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@CSP@@' 'wasm-unsafe-eval' blob:; connect-src @@CONNECT@@; img-src data: blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Blender</title>
+<link rel="icon" href="data:image/svg+xml;base64,@@ICON@@">
 <style>
-*{box-sizing:border-box}body{background:#242424;color:#eee;font:16px/1.55 system-ui;margin:0}
-main{width:min(620px,92vw);margin:10vh auto;padding:16px}header{display:flex;align-items:center;gap:12px}
-svg{width:60px;height:60px}h1{font-size:28px;margin:0}p{color:#ccc}small{color:#bababa}
-code{display:block;background:#181818;padding:12px 16px;border-radius:6px;user-select:all;color:#ffc08c}
-a{color:#8fc7ff}
+*{box-sizing:border-box}
+body{margin:0;background:#303030;color:#ececec;font:15px system-ui;overflow:hidden}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none;outline:none}
+#splash{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#272727;padding:24px}
+#splash.done,[hidden]{display:none!important}
+img{width:76px;margin:auto}
+h1{font-size:26px;font-weight:550;margin:5px 0}
+p{color:#ccc;max-width:490px;line-height:1.6;margin:10px auto}
+progress{margin:14px auto 24px;accent-color:#e88426;width:min(300px,80vw);height:7px}
+a{color:#99c3ee;text-decoration:none}a:hover{text-decoration:underline}
+button{background:#4773a7;color:white;border:0;cursor:pointer;padding:6px 18px;margin:12px auto;border-radius:4px}
+small{font-size:13px;color:#aaa;position:absolute;bottom:18px;left:0;right:0}
+#notice{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#1f1f1f;color:#eee;padding:7px 12px;border-radius:5px;pointer-events:none}
 </style>
-<main>
-<header>@@ICON@@<div><h1>Blender Web</h1><small>5.3 Alpha · Local launcher</small></div></header>
-<p>This page is open in a regular browser. Blender needs its own isolated window. On a configured desktop, open <strong>Blender Web.html</strong> from the desktop or choose <strong>Blender Web</strong> from Applications.</p>
-<p>On another computer with Node.js 22+ and Electron installed, run this from the download directory.</p>
-<code>node Blender.html</code>
-<p>The launcher verifies about 62 MB from <a href="https://github.com/TheFlyingGoat/blender-web" rel="noreferrer">TheFlyingGoat/blender-web</a> in memory. Closing the window discards your session. Save your work with Ctrl S before closing.</p>
-</main>
-<script>
-// */
-@@LAUNCHER@@
-// </script></html>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Blender"></canvas>
+<div id="splash">
+<img src="data:image/svg+xml;base64,@@ICON@@" alt="">
+<h1>Blender</h1>
+<p id="status" role="status">Opening Blender…</p>
+<progress max="100" aria-label="Startup progress"></progress>
+<button id="retry" hidden>Try again</button>
+<small>5.3 Alpha · @@EDITION@@ · <a id="license" download="Blender-notices.txt">Source and licenses</a></small>
+</div>
+<div id="notice" role="status" hidden></div>
+@@DATA@@
+<script>@@SCRIPT@@</script>
+</body>
+</html>
